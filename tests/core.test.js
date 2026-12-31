@@ -38,7 +38,8 @@ function loadModule(relativePath) {
 const { calcA4Layout } = loadModule('src/core/a4Layout.ts');
 const { encodeOrderCode, decodeAnyOrder } = loadModule('src/core/orderCodec.ts');
 const { calcularPrecio, autoComplexity, missingSelections, galleryPricing } = loadModule('src/core/priceEngine.ts');
-const { validateAppData } = loadModule('src/core/validation.ts');
+const { hourlyFromSalary, salaryFromHourly, syncSalaryField } = loadModule('src/core/salary.ts');
+const { validateAppData, normalizeAppData, DEFAULT_GALLERY_IMAGE } = loadModule('src/core/validation.ts');
 const { findMaterialCodeDuplicates, findShapeCodeDuplicates } = loadModule('src/utils/validation.ts');
 
 const rawConfig = JSON.parse(fs.readFileSync(path.join(root, 'assets/datos_config.json'), 'utf8'));
@@ -113,6 +114,71 @@ test('round-trip: sanear -> guardar -> sanear no cambia nada', () => {
   assert.equal(second.success, true);
   assert.deepEqual(second.data, first.data);
   assert.equal(second.warnings.length, 0);
+});
+
+test('sueldo y valor hora: fórmula y sincronización en los dos sentidos', () => {
+  assert.equal(hourlyFromSalary(1480860, 38), 9000);
+  assert.equal(salaryFromHourly(9000, 38), 1480860);
+  assert.equal(hourlyFromSalary(1500000, 38), 9116);
+  assert.equal(hourlyFromSalary(1500000, 0), 0);
+
+  const base = { monthlySalary: 1480860, weeklyHours: 38, hourlyRate: 9000 };
+  assert.equal(syncSalaryField(base, 'monthlySalary').hourlyRate, 9000);
+  assert.equal(syncSalaryField(base, 'weeklyHours').hourlyRate, 9000);
+  assert.equal(syncSalaryField(base, 'hourlyRate').monthlySalary, 1480860);
+  assert.equal(syncSalaryField({ ...base, monthlySalary: 3000000, hourlyRate: 0 }, 'monthlySalary').hourlyRate, 18233);
+  assert.equal(syncSalaryField({ ...base, hourlyRate: 12000, monthlySalary: 0 }, 'hourlyRate').monthlySalary, 1974480);
+  const horasCero = syncSalaryField({ ...base, weeklyHours: 0 }, 'weeklyHours');
+  assert.equal(horasCero.hourlyRate, 0);
+});
+
+test('migración: calcSalaryMode=false conserva el valor hora y recalcula el sueldo', () => {
+  const payload = JSON.parse(JSON.stringify(rawConfig));
+  payload.config.calcSalaryMode = false;
+  payload.config.monthlySalary = 1500000;
+  payload.config.weeklyHours = 38;
+  payload.config.hourlyRate = 9000;
+  const result = validateAppData(payload);
+  assert.equal(result.success, true);
+  assert.equal(result.data.config.hourlyRate, 9000);
+  assert.equal(result.data.config.monthlySalary, 1480860);
+  assert.equal('calcSalaryMode' in result.data.config, false);
+});
+
+test('migración: calcSalaryMode=true conserva el sueldo y recalcula el valor hora', () => {
+  const payload = JSON.parse(JSON.stringify(rawConfig));
+  payload.config.calcSalaryMode = true;
+  payload.config.monthlySalary = 1500000;
+  payload.config.weeklyHours = 38;
+  payload.config.hourlyRate = 9000;
+  const result = validateAppData(payload);
+  assert.equal(result.success, true);
+  assert.equal(result.data.config.monthlySalary, 1500000);
+  assert.equal(result.data.config.hourlyRate, 9116);
+});
+
+test('config nueva: completa el valor hora o el sueldo si falta uno', () => {
+  const sinHourly = JSON.parse(JSON.stringify(rawConfig));
+  sinHourly.config.hourlyRate = 0;
+  sinHourly.config.monthlySalary = 1500000;
+  sinHourly.config.weeklyHours = 38;
+  assert.equal(validateAppData(sinHourly).data.config.hourlyRate, 9116);
+
+  const sinSueldo = JSON.parse(JSON.stringify(rawConfig));
+  sinSueldo.config.monthlySalary = 0;
+  sinSueldo.config.hourlyRate = 9000;
+  sinSueldo.config.weeklyHours = 38;
+  assert.equal(validateAppData(sinSueldo).data.config.monthlySalary, 1480860);
+});
+
+test('la config deprecada timeDesignBasic/timeDesignCustom se limpia al sanear', () => {
+  const payload = JSON.parse(JSON.stringify(rawConfig));
+  payload.config.timeDesignBasic = 999;
+  payload.config.timeDesignCustom = 999;
+  const sanitized = validateAppData(payload);
+  assert.equal(sanitized.success, true);
+  assert.equal('timeDesignBasic' in sanitized.data.config, false);
+  assert.equal('timeDesignCustom' in sanitized.data.config, false);
 });
 
 // --- LAYOUT A4 ---
@@ -201,9 +267,9 @@ test('rechaza medidas absurdas y opciones inexistentes', () => {
 
 // --- MOTOR DE PRECIOS ---
 const tinyConfig = {
-  calcSalaryMode: false, monthlySalary: 0, weeklyHours: 38, hourlyRate: 6000,
+  monthlySalary: 1480860, weeklyHours: 38, hourlyRate: 6000,
   packagingCost: 100, wasteMargin: 10, profitMargin: 50,
-  timeCustomerService: 0, timeDelivery: 0, timeDesignBasic: 0, timeDesignCustom: 0,
+  timeCustomerService: 0, timeDelivery: 0,
   galleryRefSheets: 10,
 };
 const tinyMaterial = {
@@ -405,6 +471,29 @@ test('el payload saneado pasa la validación del servidor y se escribe', () => {
   assert.equal(result.written.materials.length, sanitized.data.materials.length);
 });
 
+test('el servidor limpia claves deprecadas y migra calcSalaryMode al guardar', () => {
+  if (!phpAvailable) return;
+  const payload = JSON.parse(JSON.stringify(validateAppData(rawConfig).data));
+  payload.config.calcSalaryMode = false;
+  payload.config.monthlySalary = 1500000;
+  payload.config.weeklyHours = 38;
+  payload.config.hourlyRate = 9000;
+  payload.config.timeDesignBasic = 10;
+  payload.config.timeDesignCustom = 30;
+  const raw = execFileSync('php', [path.join(__dirname, 'guardar-paridad.php')], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    cwd: root,
+  });
+  const saved = JSON.parse(raw);
+  assert.equal(saved.code, 200, JSON.stringify(saved.body));
+  assert.equal(saved.written.config.hourlyRate, 9000);
+  assert.equal(saved.written.config.monthlySalary, 1480860);
+  assert.equal('calcSalaryMode' in saved.written.config, false);
+  assert.equal('timeDesignBasic' in saved.written.config, false);
+  assert.equal('timeDesignCustom' in saved.written.config, false);
+});
+
 test('el servidor rechaza un material sin nombre y códigos duplicados', () => {
   if (!phpAvailable) return;
   const run = (payload) => JSON.parse(execFileSync('php', [path.join(__dirname, 'guardar-paridad.php')], {
@@ -426,6 +515,78 @@ test('el servidor rechaza un material sin nombre y códigos duplicados', () => {
   const r2 = run(duplicado);
   assert.equal(r2.code, 422);
   assert.match(r2.body.error, /repetidos/);
+});
+
+test('galleryDefaultImage: se sanea (trim, tope) y se persiste al guardar', () => {
+  const payload = JSON.parse(JSON.stringify(rawConfig));
+  payload.galleryDefaultImage = '  https://ejemplo.com/defecto.webp  ';
+  const val = validateAppData(payload);
+  assert.equal(val.success, true);
+  assert.equal(val.data.galleryDefaultImage, 'https://ejemplo.com/defecto.webp');
+
+  const malo = JSON.parse(JSON.stringify(rawConfig));
+  malo.galleryDefaultImage = 123;
+  const conMalo = validateAppData(malo);
+  assert.equal(conMalo.success, true);
+  assert.equal(conMalo.data.galleryDefaultImage, undefined);
+  assert.ok(conMalo.warnings.some((w) => /galleryDefaultImage/.test(w)));
+
+  const largo = 'x'.repeat(700);
+  const conLargo = validateAppData({ ...JSON.parse(JSON.stringify(rawConfig)), galleryDefaultImage: largo });
+  assert.equal(conLargo.data.galleryDefaultImage.length, 500);
+  assert.ok(conLargo.warnings.some((w) => /galleryDefaultImage/.test(w)));
+
+  const vacio = validateAppData({ ...JSON.parse(JSON.stringify(rawConfig)), galleryDefaultImage: '   ' });
+  assert.equal(vacio.data.galleryDefaultImage, undefined);
+
+  if (!phpAvailable) return;
+  const guardar = (data) => JSON.parse(execFileSync('php', [path.join(__dirname, 'guardar-paridad.php')], {
+    input: JSON.stringify(data),
+    encoding: 'utf8',
+    cwd: root,
+  }));
+  const guardado = guardar(validateAppData(payload).data);
+  assert.equal(guardado.code, 200, JSON.stringify(guardado.body));
+  assert.equal(guardado.written.galleryDefaultImage, 'https://ejemplo.com/defecto.webp');
+
+  const muyLargo = guardar({ ...validateAppData(payload).data, galleryDefaultImage: largo });
+  assert.equal(muyLargo.written.galleryDefaultImage.length, 500);
+
+  const sinImagen = guardar({ ...validateAppData(rawConfig).data, galleryDefaultImage: '' });
+  assert.equal('galleryDefaultImage' in sinImagen.written, false);
+});
+
+test('normalizeAppData usa galleryDefaultImage en ítems sin imagen (fallback genérico)', () => {
+  const base = validateAppData(rawConfig).data;
+  const conDefault = normalizeAppData({
+    ...base,
+    galleryDefaultImage: 'https://ejemplo.com/mia.webp',
+    gallery: [
+      { id: 'g1', image: '', order: 'v1.m10.s30.q5.c6.f1.d0' },
+      { id: 'g2', image: 'galeria/x.webp', order: 'v1.m10.s30.q5.c6.f1.d0' },
+    ],
+  });
+  assert.equal(conDefault.gallery[0].image, 'https://ejemplo.com/mia.webp');
+  assert.equal(conDefault.gallery[1].image, 'galeria/x.webp');
+
+  const sinDefault = normalizeAppData({
+    ...base,
+    galleryDefaultImage: undefined,
+    gallery: [{ id: 'g1', image: '', order: 'v1.m10.s30.q5.c6.f1.d0' }],
+  });
+  assert.equal(sinDefault.gallery[0].image, DEFAULT_GALLERY_IMAGE);
+});
+
+test('galleryDefaultImage no altera el cálculo de precios del cotizador', () => {
+  const base = calcularPrecio(tinyOrder, tinyConfig, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  const payload = JSON.parse(JSON.stringify(rawConfig));
+  payload.galleryDefaultImage = 'https://ejemplo.com/mia.webp';
+  const normalized = normalizeAppData(validateAppData(payload).data);
+  assert.equal(normalized.galleryDefaultImage, 'https://ejemplo.com/mia.webp');
+  assert.equal('galleryDefaultImage' in normalized.config, false);
+  const precio = calcularPrecio(tinyOrder, tinyConfig, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  assert.equal(base.finalPrice, 480);
+  assert.equal(precio.finalPrice, base.finalPrice);
 });
 
 // --- Spec 037: nucleo del mockup del cotizador (T011 + paridad I1) ---
@@ -566,6 +727,45 @@ test('spec 038 (B): forma de la guia del cargador por categoria', () => {
   assert.equal(mu.formaDeCategoria('Formas', '3 cm'), 'auto');
 });
 
+
+test('la galería es aparte: galleryRefSheets no afecta el precio del cotizador', () => {
+  const base = calcularPrecio(tinyOrder, tinyConfig, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  const configGaleria = { ...tinyConfig, galleryRefSheets: 50 };
+  const cotizador = calcularPrecio(tinyOrder, configGaleria, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  assert.equal(cotizador.finalPrice, base.finalPrice);
+
+  const g10 = galleryPricing(tinyOrder, { ...tinyConfig, galleryRefSheets: 10 }, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  const g50 = galleryPricing(tinyOrder, configGaleria, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign);
+  assert.ok(g10 && g50);
+  assert.equal(g10.sheets, 10);
+  assert.equal(g50.sheets, 50);
+  assert.ok(g50.total > g10.total, 'solo cambia la referencia de la galería');
+});
+
+test('spec 038 (v6): galleryPricing marca promoActiva solo si hay promo vigente', () => {
+  const sinPromos = galleryPricing(tinyOrder, tinyConfig, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign, 2);
+  assert.ok(sinPromos);
+  assert.equal(sinPromos.promoActiva, false, 'sin promos no hay promo vigente');
+  assert.equal(sinPromos.promoManda, false);
+  assert.equal(sinPromos.promo, null);
+
+  const promoMenor = {
+    ...tinyConfig,
+    promos: [{ id: 'menor', material: 'todos', forma: 'todas', desde: 1, pct: 1 }],
+  };
+  const vigente = galleryPricing(tinyOrder, promoMenor, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign, 2);
+  assert.ok(vigente);
+  assert.equal(vigente.promoActiva, true, 'la promo está vigente aunque gane la escala');
+  assert.equal(vigente.promoManda, false);
+
+  const promoDesdeRef = {
+    ...tinyConfig,
+    promos: [{ id: 'ref', material: 'todos', forma: 'todas', desde: 5, pct: 1 }],
+  };
+  const conRef = galleryPricing(tinyOrder, promoDesdeRef, [tinyMaterial], tinyCatalog, tinyDelivery, tinyDesign, 6);
+  assert.ok(conRef);
+  assert.equal(conRef.promoActiva, true, 'el filtro desde se evalúa contra las planchas de referencia');
+});
 
 test('spec 038 (v4): la promo gana solo si supera al descuento por cantidad', () => {
   // 2 planchas de 20 u = 40 u; 1 plancha = 20 u (precio base 12 u).
@@ -769,6 +969,36 @@ test('spec 038 (N): titulo de la tira (el valor viejo pasa a Sugerencias)', () =
   assert.equal(td.normalizarTitulo(''), 'Sugerencias');
   assert.equal(td.normalizarTitulo(null), 'Sugerencias');
   assert.equal(td.normalizarTitulo('Mi tira'), 'Mi tira');
+});
+
+test('historial de pedidos: titulo por order_id, descripcion con fecha y accion solo con codigo', () => {
+  const td = loadModule('src/core/tiraDatos');
+  const code = 'v1.m10.s30.q5.c6.f1.d0';
+  const conTodo = {
+    order_id: 29140,
+    order_code: code,
+    fecha: '2026-12-01',
+    descripcion: '5 planchas de 60 · 300 u · 6 cm · Papel Adhesivo · Circulares',
+    diseno: { order: code },
+  };
+  const m = td.mapearHistorial(conTodo);
+  assert.equal(m.titulo, 'Pedido 29140', 'el titulo usa el id, no el codigo');
+  assert.equal(m.order, code);
+  assert.equal(m.descripcion, conTodo.descripcion + ' · 2026-12-01');
+  assert.equal(td.puedePersonalizar(m), true);
+
+  // Sin `diseno.order`: el order_code que parece codigo sirve de respaldo.
+  const soloCode = td.mapearHistorial({ ...conTodo, diseno: { order: '' } });
+  assert.equal(soloCode.order, code);
+  // Pedido sin codigo recuperable: order_code cae al id -> no hay accion.
+  const sinCodigo = td.mapearHistorial({ order_id: 29142, order_code: '29142', fecha: '2026-12-03', diseno: { order: '' } });
+  assert.equal(sinCodigo.order, undefined);
+  assert.equal(sinCodigo.descripcion, '2026-12-03', 'sin descripcion queda solo la fecha');
+  assert.equal(td.puedePersonalizar(sinCodigo), false);
+  assert.equal(td.puedePersonalizar({ order: '   ' }), false);
+  assert.equal(td.puedePersonalizar({}), false);
+  assert.equal(td.esCodigoPedido('v1.m10.s30.q5.c6.f1.d0'), true);
+  assert.equal(td.esCodigoPedido('29142'), false);
 });
 
 test('spec 038 (N): categoria con la precedencia comprado > guardado > promo > nada', () => {

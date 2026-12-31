@@ -38,7 +38,6 @@ export interface PromoElegida {
 }
 
 export interface Config {
-  calcSalaryMode: boolean;
   monthlySalary: number;
   weeklyHours: number;
   hourlyRate: number;
@@ -47,11 +46,8 @@ export interface Config {
   profitMargin: number;
   timeCustomerService: number;
   timeDelivery: number;
-  // DEPRECADOS: el tiempo de diseño real vive en `designOptions[].designMinutes`
-  // (editable en Admin > Formato y Diseño). Se conservan en el JSON por
-  // compatibilidad, pero ya no afectan el cálculo.
-  timeDesignBasic: number;
-  timeDesignCustom: number;
+  // El tiempo de diseño vive en `designOptions[].designMinutes`
+  // (editable en Admin > Formato y Diseño).
   galleryRefSheets: number;
   // Spec 038 (v4/v5): promo UNICA (deprecada). Se mantiene como alias de una sola
   // promo para no romper configs guardadas; el motor lee primero `promos`.
@@ -211,6 +207,8 @@ export interface AppData {
   plantillas?: PlantillaCotizador[];
   // Nombre visible de la tira unificada (Anexo C de la spec 037).
   tiraNombre?: string;
+  /** Imagen por defecto de la galería (pedidos/ítems sin foto). No afecta el cotizador. */
+  galleryDefaultImage?: string;
 }
 
 export type A4FitType = 'portrait' | 'landscape' | 'none';

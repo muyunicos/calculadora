@@ -8,7 +8,7 @@
 // estrella o un borrado que el servidor no acepto.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PMU_DISPONIBLE, PMU_NONCE, PMU_POST } from '../core/wp';
+import { PMU_DISPONIBLE, PMU_POST, pedirPmuConNonce } from '../core/wp';
 import type { FavoritoRef, IdeaCustom } from '../types';
 
 /** Pedido del historial: se DERIVA de Woo, no se guarda (FR-023). */
@@ -16,6 +16,8 @@ export interface HistorialPedido {
   order_id: number;
   order_code: string;
   fecha: string;
+  /** Descripción compacta del pedido (sin código); el backend puede omitirla. */
+  descripcion?: string;
   diseno: { id: string; itemKey: string; w: number; h: number; receta: string; order?: string };
 }
 
@@ -63,20 +65,17 @@ async function post(
   if (!PMU_DISPONIBLE || !PMU_POST) {
     throw new Error('cotizador:inactivo');
   }
-  const cuerpo = new FormData();
-  cuerpo.append('action', 'pmu_cotizador');
-  cuerpo.append('op', op);
-  cuerpo.append('_wpnonce', PMU_NONCE);
-  Object.keys(campos).forEach((k) => cuerpo.append(k, campos[k]));
-  if (archivo) cuerpo.append('mockup', archivo.blob, archivo.nombre);
-  const res = await fetch(PMU_POST, { method: 'POST', credentials: 'same-origin', body: cuerpo });
-  let json: Respuesta = {};
-  try {
-    json = (await res.json()) as Respuesta;
-  } catch {
-    throw new Error('cotizador:respuesta:invalida');
-  }
-  if (!res.ok || json.success !== true || !json.data) {
+  const resultado = await pedirPmuConNonce(PMU_POST, (nonce) => {
+    const cuerpo = new FormData();
+    cuerpo.append('action', 'pmu_cotizador');
+    cuerpo.append('op', op);
+    cuerpo.append('_wpnonce', nonce);
+    Object.keys(campos).forEach((k) => cuerpo.append(k, campos[k]));
+    if (archivo) cuerpo.append('mockup', archivo.blob, archivo.nombre);
+    return cuerpo;
+  });
+  const json = resultado.json as Respuesta;
+  if (!resultado.ok || json.success !== true || !json.data) {
     const causa = typeof json.data === 'string' ? json.data : 'cotizador:error';
     throw new Error(causa);
   }

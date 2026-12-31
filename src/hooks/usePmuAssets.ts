@@ -10,7 +10,7 @@
 // no injecto el puente) el paso se degrada: el cotizador sigue cotizando.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PMU_AJAX, PMU_BASE, PMU_DISPONIBLE, PMU_NONCE, PMU_POST, PMU_VERSION } from '../core/wp';
+import { PMU_AJAX, PMU_BASE, PMU_DISPONIBLE, PMU_POST, PMU_VERSION, getPmuNonce } from '../core/wp';
 
 export type PmuModulo = 'mockup-render' | 'selector' | 'visor' | 'biblioteca' | 'cargador' | 'fotos';
 
@@ -62,12 +62,16 @@ function cargar(src: string): Promise<void> {
 
 /** Inyecta `PMU_TIENDA` una sola vez (contrato C0: contexto INFORMATIVO). */
 function inyectarContexto(): void {
-  if (typeof window === 'undefined' || window.PMU_TIENDA) return;
+  if (typeof window === 'undefined') return;
+  if (window.PMU_TIENDA && typeof window.PMU_TIENDA === 'object') {
+    window.PMU_TIENDA.nonceVistaPrevia = getPmuNonce();
+    return;
+  }
   window.PMU_TIENDA = {
     version: '1',
     ajaxUrl: PMU_AJAX,
     postUrl: PMU_POST,
-    nonceVistaPrevia: PMU_NONCE,
+    nonceVistaPrevia: getPmuNonce(),
     contexto: 'cotizador',
   };
 }

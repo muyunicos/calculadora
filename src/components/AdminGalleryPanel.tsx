@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, ImageIcon, Eye, EyeOff, Upload } from 'lucide-react';
-import type { GalleryItem, Order } from '../types';
+import type { Config, GalleryItem, Order } from '../types';
 import { PRODUCT_ID } from '../core/wp';
 import { useToast } from './ToastProvider';
 
 interface AdminGalleryPanelProps {
   gallery: GalleryItem[];
+  config: Config;
+  handleConfigChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   resolveImage: (src: string) => string;
   updateGalleryItem: (id: string, field: keyof GalleryItem, value: string | boolean) => void;
   addGalleryItem: () => void;
@@ -13,10 +15,14 @@ interface AdminGalleryPanelProps {
   captureCurrentOrder: (id: string) => boolean;
   order: Order;
   isDeleteMode?: boolean;
+  galleryDefaultImage: string;
+  onGalleryDefaultImageChange: (value: string) => void;
 }
 
 export const AdminGalleryPanel: React.FC<AdminGalleryPanelProps> = ({
   gallery,
+  config,
+  handleConfigChange,
   resolveImage,
   updateGalleryItem,
   addGalleryItem,
@@ -24,10 +30,12 @@ export const AdminGalleryPanel: React.FC<AdminGalleryPanelProps> = ({
   captureCurrentOrder,
   order,
   isDeleteMode = false,
+  galleryDefaultImage,
+  onGalleryDefaultImageChange,
 }) => {
   const { showToast } = useToast();
   // Función para abrir la galería de WordPress
-  const openWordPressMediaLibrary = (galleryItemId: string) => {
+  const openWordPressMediaLibrary = (onSelect: (url: string) => void) => {
     // Verificar si estamos en el entorno de WordPress y si wp.media está disponible
     if (typeof window !== 'undefined' && (window as any).wp && (window as any).wp.media) {
       const mediaUploader = (window as any).wp.media({
@@ -46,7 +54,7 @@ export const AdminGalleryPanel: React.FC<AdminGalleryPanelProps> = ({
         if (attachment && attachment.url) {
           // Usar la URL de tamaño completo o la URL del tamaño seleccionado
           const imageUrl = attachment.sizes && attachment.sizes.full ? attachment.sizes.full.url : attachment.url;
-          updateGalleryItem(galleryItemId, 'image', imageUrl);
+          onSelect(imageUrl);
         }
       });
 
@@ -71,6 +79,35 @@ export const AdminGalleryPanel: React.FC<AdminGalleryPanelProps> = ({
       </div>
       <p className="text-sm text-slate-500 mb-6">Cada foto carga un pedido al tocarla (vista cliente). Pegá la URL de la imagen, un texto opcional y el <strong>código de pedido</strong>. Para obtener el código: armá el pedido en el Cotizador y tocá <em>“Usar pedido actual”</em>.</p>
 
+      <div className="mb-6 p-4 rounded-xl border border-slate-200 bg-slate-50">
+        <label className="block text-sm font-semibold text-slate-600 mb-1.5">Planchas de Referencia (Galería)</label>
+        <p className="text-xs text-slate-500 mb-2">Cantidad de planchas que usa la galería para mostrar el precio de referencia. Es solo para la galería: no cambia el precio del cotizador.</p>
+        <input type="number" name="galleryRefSheets" value={config.galleryRefSheets} onChange={handleConfigChange} className="w-full max-w-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white transition-all" min="1" />
+      </div>
+
+      <div className="mb-6 p-4 rounded-xl border border-slate-200 bg-slate-50">
+        <label className="block text-sm font-semibold text-slate-600 mb-1.5">Imagen por defecto (pedidos/ítems sin foto)</label>
+        <p className="text-xs text-slate-500 mb-2">Se usa en la galería cuando un ítem no tiene imagen, por ejemplo los pedidos comprados. Si queda vacía, se usa la imagen por defecto genérica. Aplica solo a la galería: no cambia el cotizador.</p>
+        <div className="flex gap-2 max-w-xl">
+          <input
+            type="text"
+            value={galleryDefaultImage}
+            onChange={(e) => onGalleryDefaultImageChange(e.target.value)}
+            className="flex-1 p-2.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white transition-all"
+            placeholder="https://… o galeria/default.webp"
+          />
+          <button
+            type="button"
+            onClick={() => openWordPressMediaLibrary((url) => onGalleryDefaultImageChange(url))}
+            className="px-3 py-2 bg-blue-50 text-blue-600 border border-blue-300 rounded-lg hover:bg-blue-100 hover:border-blue-400 transition-colors flex items-center gap-2"
+            title="Abrir galería de WordPress"
+          >
+            <Upload className="w-4 h-4" />
+            <span className="text-xs font-medium">Galería</span>
+          </button>
+        </div>
+      </div>
+
       {gallery.length === 0 ? (
         <p className="text-sm text-slate-400 italic">Todavía no hay fotos. Tocá "Añadir foto" para empezar.</p>
       ) : (
@@ -90,7 +127,7 @@ export const AdminGalleryPanel: React.FC<AdminGalleryPanelProps> = ({
                   <div className="flex gap-2">
                     <input type="text" value={g.image} onChange={(e) => updateGalleryItem(g.id, 'image', e.target.value)} className="flex-1 p-2 text-sm border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all" placeholder="https://… o galeria/foto1.webp" />
                     <button 
-                      onClick={() => openWordPressMediaLibrary(g.id)} 
+                      onClick={() => openWordPressMediaLibrary((url) => updateGalleryItem(g.id, 'image', url))} 
                       className="px-3 py-2 bg-blue-50 text-blue-600 border border-blue-300 rounded-lg hover:bg-blue-100 hover:border-blue-400 transition-colors flex items-center gap-2"
                       title="Abrir galería de WordPress"
                     >

@@ -6,7 +6,7 @@
 // - `listarPdfs()` trae el **catalogo de plantillas** (`op=pdfs`, C5.3, solo admin).
 
 import { useCallback, useEffect, useState } from 'react';
-import { PMU_DISPONIBLE, PMU_NONCE, PMU_POST } from '../core/wp';
+import { PMU_DISPONIBLE, PMU_POST, pedirPmuConNonce } from '../core/wp';
 import type { MockupsPdf } from '../types';
 
 /** PDF importado con mockups (lo que alimenta el `select` del panel). */
@@ -28,19 +28,16 @@ async function post(op: string, campos: Record<string, string> = {}): Promise<Re
   if (!PMU_DISPONIBLE || !PMU_POST) {
     throw new Error('cotizador:inactivo');
   }
-  const cuerpo = new FormData();
-  cuerpo.append('action', 'pmu_cotizador');
-  cuerpo.append('op', op);
-  cuerpo.append('_wpnonce', PMU_NONCE);
-  Object.keys(campos).forEach((k) => cuerpo.append(k, campos[k]));
-  const res = await fetch(PMU_POST, { method: 'POST', credentials: 'same-origin', body: cuerpo });
-  let json: Respuesta = {};
-  try {
-    json = (await res.json()) as Respuesta;
-  } catch {
-    throw new Error('cotizador:respuesta:invalida');
-  }
-  if (!res.ok || json.success !== true || !json.data) {
+  const resultado = await pedirPmuConNonce(PMU_POST, (nonce) => {
+    const cuerpo = new FormData();
+    cuerpo.append('action', 'pmu_cotizador');
+    cuerpo.append('op', op);
+    cuerpo.append('_wpnonce', nonce);
+    Object.keys(campos).forEach((k) => cuerpo.append(k, campos[k]));
+    return cuerpo;
+  });
+  const json = resultado.json as Respuesta;
+  if (!resultado.ok || json.success !== true || !json.data) {
     throw new Error(typeof json.data === 'string' ? json.data : 'cotizador:error');
   }
   return json.data;

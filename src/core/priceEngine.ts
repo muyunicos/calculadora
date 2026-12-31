@@ -331,8 +331,14 @@ export function galleryPricing(
   // La referencia es el total de ESTA cantidad (sin escala), igual que `precioLista`.
   const precioLista = round2(base.pricePerSticker * max.totalStickers);
   const ahorroCantidad = ((base.pricePerSticker - max.pricePerSticker) / base.pricePerSticker) * 100;
-  const elegible = promoElegible(order, config, shapesCatalog, max.totalStickers);
-  const promoGana = elegible !== null && elegible.pct > ahorroCantidad;
+  const elegible = promoElegible(
+    { ...order, sheetsQty: refSheets },
+    config,
+    shapesCatalog,
+    max.totalStickers,
+  );
+  const promoActiva = elegible !== null;
+  const promoGana = promoActiva && elegible.pct > ahorroCantidad;
   const total = promoGana && elegible
     ? round2(base.pricePerSticker * max.totalStickers * (1 - elegible.pct / 100))
     : max.finalPrice;
@@ -347,7 +353,7 @@ export function galleryPricing(
     savingsPct: ((precioLista - total) / precioLista) * 100,
     promo: promoGana && elegible ? { desde: elegible.desde, pct: elegible.pct } : null,
     promoManda: promoGana,
-    promoActiva: true,
+    promoActiva,
   };
 }
 

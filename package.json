@@ -10,7 +10,7 @@
     "watch:css": "tailwindcss -i src/styles.css -o assets/css/calculadora_stickers.css --watch",
     "build": "npm run build:js && npm run build:css",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/core.test.js",
+    "test": "node tests/core.test.js && node tests/nonce.test.js",
     "pub:tema": "pwsh -NoProfile -File scripts/publicar-tema.ps1",
     "reglas": "node scripts/generar-reglas.js"
   },

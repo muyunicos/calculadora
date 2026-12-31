@@ -74,3 +74,53 @@ export function precioTira(p?: GalleryPricing | null): {
     promoOro: p.promoManda === true,
   };
 }
+
+/** Código de pedido v1 (`v1.m10.s30.q5.c6.f1.d0`). */
+export function esCodigoPedido(valor?: string | null): boolean {
+  return /^v\d+(?:\.[A-Za-z0-9_-]+)+$/.test(String(valor ?? '').trim());
+}
+
+/** Datos mínimos del historial que llegan de `op=historial`. */
+export interface PedidoHistorialDatos {
+  order_id: number;
+  order_code?: string;
+  fecha?: string;
+  descripcion?: string;
+  diseno?: { order?: string } | null;
+}
+
+/** Código recuperable del pedido: `diseno.order` o `order_code` si parece código. */
+export function codigoHistorial(pedido: PedidoHistorialDatos): string {
+  const directo = String(pedido.diseno?.order ?? '').trim();
+  if (directo) return directo;
+  const respaldo = String(pedido.order_code ?? '').trim();
+  return esCodigoPedido(respaldo) ? respaldo : '';
+}
+
+/** Descripción de la tarjeta de historial: descripción + fecha (o solo fecha). */
+export function descripcionHistorial(pedido: Pick<PedidoHistorialDatos, 'descripcion' | 'fecha'>): string {
+  const desc = String(pedido.descripcion ?? '').trim();
+  const fecha = String(pedido.fecha ?? '').trim();
+  if (desc && fecha) return `${desc} · ${fecha}`;
+  return desc || fecha;
+}
+
+/** Mapeo puro de un pedido a los campos de la tarjeta de la tira. */
+export function mapearHistorial(pedido: PedidoHistorialDatos): {
+  titulo: string;
+  descripcion: string;
+  order?: string;
+} {
+  const order = codigoHistorial(pedido);
+  return {
+    // El título usa SIEMPRE el id del pedido (nunca el código, que es técnico).
+    titulo: `Pedido ${pedido.order_id}`,
+    descripcion: descripcionHistorial(pedido),
+    ...(order ? { order } : {}),
+  };
+}
+
+/** Si el ítem tiene código de pedido utilizable para "Personalizar". */
+export function puedePersonalizar(item: { order?: string } | null | undefined): boolean {
+  return String(item?.order ?? '').trim() !== '';
+}

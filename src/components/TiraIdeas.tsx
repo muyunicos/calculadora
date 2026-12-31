@@ -6,6 +6,7 @@ import { precioActualizado, tiraOrden } from '../core/mockups';
 import type { HistorialPedido } from '../hooks/useClientIdeas';
 import {
   abrirVisor,
+  actualizarVisor,
   cerrarVisor,
   metaDeItem,
   montarColeccion,
@@ -13,8 +14,10 @@ import {
 import {
   categoriaTira,
   descripcionVisible,
+  mapearHistorial,
   normalizarTitulo,
   precioTira,
+  puedePersonalizar,
 } from '../core/tiraDatos';
 import { useMotorVisor } from '../hooks/useMotorVisor';
 
@@ -38,6 +41,8 @@ export interface TiraIdeasProps {
   favoritos: FavoritoRef[];
   pedidos: HistorialPedido[];
   resolveImage: (src: string) => string;
+  /** Imagen ya resuelta a URL para ítems/pedidos sin imagen propia. */
+  defaultImage?: string;
   getPricing: (orderCode: string, displaySheets?: number) => GalleryPricing | null;
   onUsar: (item: TiraItem) => void;
   onEstrella?: (tipo: 'custom' | 'tienda' | 'historial', ref: string, valor: boolean) => void;
@@ -72,7 +77,7 @@ function tarjetas(props: TiraIdeasProps): TiraItem[] {
       origen: 'tienda',
       titulo: item.title?.trim() || 'Idea de la tienda',
       descripcion: item.caption,
-      imagen: item.image,
+      imagen: String(item.image ?? '').trim() || props.defaultImage || '',
       order: item.order,
       favorito: esFav('tienda', item.id),
       orden: 0,
@@ -84,7 +89,7 @@ function tarjetas(props: TiraIdeasProps): TiraItem[] {
     origen: 'custom',
     titulo: idea.titulo || 'Mi diseno',
     descripcion: idea.descripcion,
-    imagen: idea.url || idea.mockup?.url,
+    imagen: idea.url || idea.mockup?.url || props.defaultImage || '',
     order: idea.order,
     favorito: !!idea.favorito,
     orden: idea.orden ?? 0,
@@ -94,17 +99,21 @@ function tarjetas(props: TiraIdeasProps): TiraItem[] {
     precio: idea.precio,
   }));
 
-  const deHistorial: TiraItem[] = pedidos.map((pedido) => ({
-    key: `historial:${pedido.order_id}`,
-    origen: 'historial',
-    titulo: `Pedido ${pedido.order_code || pedido.order_id}`,
-    descripcion: pedido.fecha,
-    order: pedido.diseno?.order,
-    favorito: esFav('historial', String(pedido.order_id)),
-    orden: 0,
-    creado: 0,
-    categoria: 'COMPRADO',
-  }));
+  const deHistorial: TiraItem[] = pedidos.map((pedido) => {
+    const datos = mapearHistorial(pedido);
+    return {
+      key: `historial:${pedido.order_id}`,
+      origen: 'historial',
+      titulo: datos.titulo,
+      descripcion: datos.descripcion,
+      imagen: props.defaultImage || '',
+      order: datos.order,
+      favorito: esFav('historial', String(pedido.order_id)),
+      orden: 0,
+      creado: 0,
+      categoria: 'COMPRADO',
+    };
+  });
 
   return [...deCustom, ...deTienda, ...deHistorial].sort(tiraOrden);
 }
@@ -138,7 +147,7 @@ const TarjetasLegacy: React.FC<TiraIdeasProps & { items: TiraItem[] }> = (props)
         const cambio = precioActualizado(item.precio, precio);
         const imagen = item.imagen
           ? (item.imagen.startsWith('http') ? item.imagen : props.resolveImage(item.imagen))
-          : '';
+          : (props.defaultImage || '');
         // Spec 038 (Fase N): la descripcion que repite el titulo no se pinta.
         const descripcion = descripcionVisible(item.titulo, item.descripcion);
         return (
@@ -221,7 +230,7 @@ const TarjetasLegacy: React.FC<TiraIdeasProps & { items: TiraItem[] }> = (props)
                   type="button"
                   className="cl-button-secondary-small flex-1"
                   onClick={() => props.onUsar(item)}
-                  disabled={!item.order}
+                  disabled={!puedePersonalizar(item)}
                 >
                   <Wand2 className="w-3.5" /> Usar
                 </button>
@@ -261,6 +270,13 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
   const [motor, setMotor] = useState(false);
   const visor = useMotorVisor(items.length, motor);
 
+  // Un solo lugar resuelve la imagen de un item (su propia foto o la por defecto).
+  const imagenDe = (src?: string): string => {
+    const propio = String(src ?? '').trim();
+    if (propio) return props.resolveImage(propio);
+    return props.resolveImage(String(props.defaultImage ?? '').trim());
+  };
+
   // Un solo lugar calcula el precio de un item (el visor y la tira no divergen).
   const pricingDe = (item: TiraItem) =>
     item.order ? props.getPricing(item.order, extractSheets(item.order)) : null;
@@ -268,9 +284,7 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
   const datos = useMemo(
     () => items.map((item) => {
       const precio = pricingDe(item);
-      const imagen = item.imagen
-        ? (item.imagen.startsWith('http') ? item.imagen : props.resolveImage(item.imagen))
-        : '';
+      const imagen = imagenDe(item.imagen);
       return {
         item,
         imagen,
@@ -282,13 +296,29 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
         unidades: precio ? precio.totalStickers : undefined,
         precio: precioTira(precio),
         favorito: item.favorito,
+        personalizable: puedePersonalizar(item),
       };
     }),
     // `props` cambia en cada render: la firma de abajo es la dependencia real.
     [items, props],
   );
 
-  const firma = datos.map((d) => `${d.item.key}:${d.favorito ? 1 : 0}`).join('|');
+  const firma = datos.map((d) => [
+    d.item.key,
+    d.favorito ? 1 : 0,
+    d.etiqueta,
+    d.imagen,
+    d.descripcion,
+    d.categoria || '',
+    d.unidades === undefined ? '' : d.unidades,
+    d.precio
+      ? `${d.precio.valor}|${d.precio.anterior}|${d.precio.promo ?? ''}|${d.precio.promoOro ? 1 : 0}`
+      : '',
+    d.personalizable ? 1 : 0,
+    d.item.origen === 'custom' && props.onBorrar ? 1 : 0,
+    d.item.origen === 'custom' && props.onRenombrar ? 1 : 0,
+    props.onEstrella ? 1 : 0,
+  ].join('~')).join('|');
   useEffect(() => {
     const el = tiraRef.current;
     if (!el || datos.length === 0) { setMotor(false); return; }
@@ -305,11 +335,14 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
           favorito: d.favorito,
           // Spec 038 (O): solo se puede borrar lo que guardo el cliente.
           eliminable: d.item.origen === 'custom',
-          acciones: [{ etiqueta: 'Personalizar', onAccion: () => props.onUsar(d.item) }],
+          acciones: d.personalizable
+            ? [{ etiqueta: 'Personalizar', onAccion: () => props.onUsar(d.item) }]
+            : [],
         })),
         layout: 'fila',
         navegable: true,
         preset: 'tarjeta',
+        imagenPorDefecto: props.defaultImage || '',
         slots: {
           titulo: false, etiqueta: true, categoria: true, descripcion: true,
           precio: true, acciones: true, favorito: true, eliminar: true,
@@ -358,9 +391,22 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
     return meta;
   };
 
+  const accionesVisor = (it: TiraItem | undefined) =>
+    puedePersonalizar(it)
+      ? [{
+          etiqueta: 'Personalizar',
+          onAccion: (idx: number) => {
+            const elegido = datos[idx] && datos[idx].item;
+            cerrarVisor();
+            if (elegido && puedePersonalizar(elegido)) props.onUsar(elegido);
+          },
+        }]
+      : [];
+
   const abrir = (i: number) => {
     const d = datos[i];
     if (!d) return;
+    let conAccion = puedePersonalizar(d.item) ? 1 : 0;
     const ok = abrirVisor({
       items: datos.map((x) => ({
         url: x.imagen,
@@ -374,15 +420,16 @@ export const TiraIdeas: React.FC<TiraIdeasProps> = (props) => {
       tono: 'claro',
       tema: 'cotizador',
       // La accion usa el INDICE actual del visor (no el del click original): al
-      // navegar, "Personalizar" carga la idea que se esta viendo.
-      acciones: [{
-        etiqueta: 'Personalizar',
-        onAccion: (idx: number) => {
-          const it = datos[idx] && datos[idx].item;
-          cerrarVisor();
-          if (it) props.onUsar(it);
-        },
-      }],
+      // navegar, "Personalizar" carga la idea que se esta viendo. Si el item no
+      // tiene codigo recuperable, el visor no muestra un boton que no hace nada.
+      acciones: accionesVisor(d.item),
+      alCambiar: (idx: number) => {
+        const it = datos[idx] && datos[idx].item;
+        const tiene = puedePersonalizar(it) ? 1 : 0;
+        if (tiene === conAccion) return;
+        conAccion = tiene;
+        actualizarVisor({ acciones: accionesVisor(it) });
+      },
       onEditarTitulo: props.onRenombrar
         ? (idx: number, texto: string) => {
           const it = datos[idx] && datos[idx].item;

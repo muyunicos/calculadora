@@ -107,7 +107,13 @@ const PriceTable: React.FC<PriceTableProps> = ({ order, config, materials, shape
                             ? 'text-amber-700 bg-amber-50 border-amber-300'
                             : 'text-emerald-700 bg-emerald-100 border-emerald-200'
                         }`}
-                        title={r.promoActiva ? 'Promo del admin activa' : 'Ahorro por comprar más planchas'}
+                        title={
+                          r.promoManda
+                            ? 'Promo del admin aplicada'
+                            : r.promoActiva
+                              ? 'Promo vigente: se aplica el mayor ahorro entre promo y cantidad'
+                              : 'Ahorro por comprar más planchas'
+                        }
                       >
                         -{r.savingsPct.toFixed(0)}%
                       </span>

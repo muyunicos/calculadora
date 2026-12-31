@@ -30,6 +30,8 @@ export type MuOpcionesVisor = {
   alCerrar?: () => void;
   /** Spec 038 (D7): renombrar el item desde el titulo del visor (solo cliente). */
   onEditarTitulo?: (indice: number, texto: string) => void;
+  /** Aviso al cambiar de item en el visor (el motor lo invoca en cada pintado). */
+  alCambiar?: (indice: number) => void;
 };
 
 export type MuItemColeccion = {
@@ -66,6 +68,8 @@ export type MuOpcionesColeccion = {
   tamano?: string | { ancho: number; alto: number };
   navegable?: boolean;
   activo?: number;
+  /** URL/ruta que usa la celda si el item no trae imagen o la suya falla. */
+  imagenPorDefecto?: string;
   onAbrir: (indice: number) => void;
 };
 
@@ -99,6 +103,14 @@ export function abrirVisor(opciones: MuOpcionesVisor): boolean {
 export function cerrarVisor(): void {
   const mu = motorGaleria();
   if (mu && typeof mu.cerrar === 'function') mu.cerrar();
+}
+
+/** Actualiza el visor abierto (acciones, meta, items) sin cerrarlo. */
+export function actualizarVisor(parcial: Record<string, unknown>): boolean {
+  const mu = motorGaleria();
+  const visor = mu && (mu.visor as unknown as { actualizar?: (p: Record<string, unknown>) => boolean });
+  if (!visor || typeof visor.actualizar !== 'function') return false;
+  return visor.actualizar(parcial) === true;
 }
 
 /**

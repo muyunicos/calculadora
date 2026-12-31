@@ -7,6 +7,8 @@ interface MiniGalleryProps {
   items: GalleryItem[];
   // Resuelve la imagen (permite rutas relativas a la carpeta de assets del tema).
   resolveImage: (src: string) => string;
+  /** Imagen ya resuelta a URL para ítems sin foto propia. */
+  defaultImage?: string;
   // Carga el pedido asociado a la foto en la calculadora.
   onUse: (orderCode: string) => void;
   // Precio marketinero (1 plancha vs. máximo) para la foto; null si no se puede calcular.
@@ -88,7 +90,7 @@ function categoriaDe(it: GalleryItem, promo?: { pct: number } | null): string | 
 // una foto se abre un lightbox para verla en grande, con el precio destacado y un
 // botón para personalizar (cargar ese pedido como base). Pensada para el cliente
 // que no sabe qué elegir.
-const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, getPricing, describe, favoritos, onFavorito, onEliminar }) => {
+const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, defaultImage, onUse, getPricing, describe, favoritos, onFavorito, onEliminar }) => {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   // Tira del MOTOR DEL TEMA (spec 019/020): `MU.coleccion` la pinta con el tema del
   // contenedor; sin motor (tema ausente) queda la tira propia de abajo.
@@ -97,6 +99,11 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
 
   const isOpen = openIndex !== null;
   const visibleItems = items.filter((item) => item.visible !== false);
+  const imagenDe = (it: GalleryItem): string => {
+    const propia = String(it.image ?? '').trim();
+    const src = propia || String(defaultImage ?? '').trim();
+    return src ? resolveImage(src) : '';
+  };
   const current = isOpen ? (visibleItems[openIndex as number] ?? null) : null;
   const currentPricing = current ? getPricing(current.order, extractSheetsFromCode(current.order)) : null;
 
@@ -114,9 +121,10 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
     const ok = abrirVisor({
       items: visibleItems.map((it) => {
         const pi = getPricing(it.order, extractSheetsFromCode(it.order));
+        const img = imagenDe(it);
         return {
-          url: resolveImage(it.image),
-          thumb: resolveImage(it.image),
+          url: img,
+          thumb: img,
           etiqueta: it.title || it.caption || '', 
         // Spec 038 (D6): la categoria del visor sale del MISMO criterio que la tarjeta.
         categoria: categoriaDe(it, pi ? pi.promo : null),
@@ -164,15 +172,18 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
   }, [isOpen, visibleItems.length]);
 
   // Monta (o re-monta) la tira del motor cuando cambia la lista de ideas.
-  const firmaTira = visibleItems.map((it) => it.id).join('|');
+  const firmaTira = visibleItems.map((it) => [
+    it.id, it.image || '', it.title || '', it.caption || '', it.order || '', it.visible === false ? 0 : 1,
+  ].join(':')).join('|') + '|' + (defaultImage || '');
   useEffect(() => {
     const el = tiraRef.current;
     if (!el) return;
     const datos = visibleItems.map((it, idx) => {
       const p = getPricing(it.order, extractSheetsFromCode(it.order));
+      const img = imagenDe(it);
       return {
-        url: resolveImage(it.image),
-        thumb: resolveImage(it.image),
+        url: img,
+        thumb: img,
         etiqueta: it.title || it.caption || '',
         // Spec 038 (D6): categoria de la tarjeta.
         categoria: categoriaDe(it, p ? p.promo : null),
@@ -211,6 +222,7 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
         layout: 'fila',
         navegable: true,
         preset: 'tarjeta',
+        imagenPorDefecto: defaultImage || '',
         // Spec 038 (K): el boton Personalizar y la estrella van EN la tarjeta.
         slots: { titulo: false, etiqueta: true, categoria: true, descripcion: true, precio: true, acciones: true },
         tamano: { ancho: 168, alto: 150 },
@@ -246,7 +258,7 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
             >
               <div className="relative w-full h-28 sm:h-32 bg-slate-100 overflow-hidden">
                 <img
-                  src={resolveImage(item.image)}
+                  src={imagenDe(item)}
                   alt={label || 'Ejemplo de sticker'}
                   loading="lazy"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform opacity-0"
@@ -298,7 +310,7 @@ const MiniGallery: React.FC<MiniGalleryProps> = ({ items, resolveImage, onUse, g
 
             <div className="relative bg-slate-900 flex items-center justify-center min-h-[300px]">
               <img
-                src={resolveImage(current.image)}
+                src={imagenDe(current)}
                 alt={current.title || current.caption || 'Ejemplo de sticker'}
                 loading="lazy"
                 className="max-h-[55vh] w-auto object-contain opacity-0"

@@ -20,6 +20,7 @@ export interface UseConfigResult {
   // Spec 037: plantillas del cotizador + nombre de la tira unificada.
   plantillas: PlantillaCotizador[];
   tiraNombre: string;
+  galleryDefaultImage: string;
   setConfig: React.Dispatch<React.SetStateAction<Config | null>>;
   setMaterials: React.Dispatch<React.SetStateAction<Material[] | null>>;
   setShapesCatalog: React.Dispatch<React.SetStateAction<ShapesCatalog | null>>;
@@ -30,6 +31,7 @@ export interface UseConfigResult {
   setDesignOptions: React.Dispatch<React.SetStateAction<DesignOption[] | null>>;
   setPlantillas: React.Dispatch<React.SetStateAction<PlantillaCotizador[]>>;
   setTiraNombre: React.Dispatch<React.SetStateAction<string>>;
+  setGalleryDefaultImage: React.Dispatch<React.SetStateAction<string>>;
   isLoaded: boolean;
   loadError: string | null;
   saveError: string | null;
@@ -56,6 +58,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
   // datos_config.json). `tiraNombre` es el rotulo de la tira (Anexo C).
   const [plantillas, setPlantillas] = useState<PlantillaCotizador[]>([]);
   const [tiraNombre, setTiraNombre] = useState('');
+  const [galleryDefaultImage, setGalleryDefaultImage] = useState('');
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -76,6 +79,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
     designOptions: DesignOption[] | null;
     plantillas: PlantillaCotizador[];
     tiraNombre: string;
+    galleryDefaultImage: string;
   } | null>(null);
 
   // --- FUNCIÓN DE CARGA REUTILIZABLE ---
@@ -108,6 +112,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       // huecos vacios, sin `visible:false`).
       const resolvedPlantillas = Array.isArray(normalized.plantillas) ? normalized.plantillas : [];
       const resolvedTira = String(normalized.tiraNombre ?? '').trim();
+      const resolvedGalleryDefault = String(normalized.galleryDefaultImage ?? '').trim();
       const resolvedMaterialsShowMore =
         normalized.materialsShowMoreIndex ?? Math.min(2, normalized.materials.length);
 
@@ -121,6 +126,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       setDesignOptions(resolvedDesign);
       setPlantillas(resolvedPlantillas);
       setTiraNombre(resolvedTira);
+      setGalleryDefaultImage(resolvedGalleryDefault);
 
       // Guardar snapshot de los datos cargados (ya normalizados) para
       // detectar cambios reales del admin.
@@ -135,6 +141,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
         designOptions: resolvedDesign,
         plantillas: resolvedPlantillas,
         tiraNombre: resolvedTira,
+        galleryDefaultImage: resolvedGalleryDefault,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error desconocido';
@@ -157,8 +164,8 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
   // Esto reduce de 7 timers a 1 solo timer, ahorrando recursos significativamente.
   const allData = useMemo(() => ({
     config, materials, shapesCatalog, shapesShowMoreIndex, materialsShowMoreIndex, gallery, deliveryOptions, designOptions,
-    plantillas, tiraNombre,
-  }), [config, materials, shapesCatalog, shapesShowMoreIndex, materialsShowMoreIndex, gallery, deliveryOptions, designOptions, plantillas, tiraNombre]);
+    plantillas, tiraNombre, galleryDefaultImage,
+  }), [config, materials, shapesCatalog, shapesShowMoreIndex, materialsShowMoreIndex, gallery, deliveryOptions, designOptions, plantillas, tiraNombre, galleryDefaultImage]);
   
   const debouncedAllData = useDebounce(allData, 800);
 
@@ -175,7 +182,8 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       !equal(debouncedAllData.deliveryOptions, original.deliveryOptions) ||
       !equal(debouncedAllData.designOptions, original.designOptions) ||
       !equal(debouncedAllData.plantillas, original.plantillas) ||
-      !equal(debouncedAllData.tiraNombre, original.tiraNombre);
+      !equal(debouncedAllData.tiraNombre, original.tiraNombre) ||
+      !equal(debouncedAllData.galleryDefaultImage, original.galleryDefaultImage);
     setHasChanges(changed);
   }, [debouncedAllData, isLoaded]);
 
@@ -213,6 +221,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       designOptions,
       plantillas,
       tiraNombre,
+      galleryDefaultImage,
     });
     if (!sanitized.success) {
       setSaveError(sanitized.error);
@@ -246,6 +255,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       const savedGallery = payload.gallery || [];
       const savedPlantillas = payload.plantillas || [];
       const savedTira = String(payload.tiraNombre ?? '').trim();
+      const savedGalleryDefault = String(payload.galleryDefaultImage ?? '').trim();
       const savedMaterialsShowMore =
         payload.materialsShowMoreIndex ?? Math.min(2, payload.materials.length);
 
@@ -259,6 +269,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
       setGallery(savedGallery);
       setPlantillas(savedPlantillas);
       setTiraNombre(savedTira);
+      setGalleryDefaultImage(savedGalleryDefault);
       setDeliveryOptions(savedDelivery);
       setDesignOptions(savedDesign);
 
@@ -274,6 +285,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
         designOptions: savedDesign,
         plantillas: savedPlantillas,
         tiraNombre: savedTira,
+        galleryDefaultImage: savedGalleryDefault,
       };
       setHasChanges(false);
       showToast(
@@ -292,7 +304,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
     }
   }, [
     isAdmin, config, materials, shapesCatalog, shapesShowMoreIndex, materialsShowMoreIndex,
-    gallery, deliveryOptions, designOptions, plantillas, tiraNombre, isSaving, showToast,
+    gallery, deliveryOptions, designOptions, plantillas, tiraNombre, galleryDefaultImage, isSaving, showToast,
   ]);
 
   return {
@@ -306,6 +318,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
     designOptions,
     plantillas,
     tiraNombre,
+    galleryDefaultImage,
     setConfig,
     setMaterials,
     setShapesCatalog,
@@ -316,6 +329,7 @@ export function useConfig(isAdmin: boolean): UseConfigResult {
     setDesignOptions,
     setPlantillas,
     setTiraNombre,
+    setGalleryDefaultImage,
     isLoaded,
     loadError,
     saveError,

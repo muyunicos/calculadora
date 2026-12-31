@@ -13,6 +13,7 @@ import type {
   ShapesShowMoreIndex,
 } from '../types';
 import { DEFAULT_DELIVERY_OPTIONS, DEFAULT_DESIGN_OPTIONS } from './options';
+import { hourlyFromSalary, salaryFromHourly } from './salary';
 
 // --- SANEO DE DATOS DE CONFIGURACIÓN ---
 //
@@ -34,7 +35,6 @@ const DEFAULT_GALLERY_IMAGE =
   'https://muyunicos.com/wp-content/themes/generatepress-child/assets/images/default.webp';
 
 const CONFIG_FALLBACK: Config = {
-  calcSalaryMode: false,
   monthlySalary: 0,
   weeklyHours: 38,
   hourlyRate: 0,
@@ -43,14 +43,12 @@ const CONFIG_FALLBACK: Config = {
   profitMargin: 0,
   timeCustomerService: 0,
   timeDelivery: 0,
-  timeDesignBasic: 0,
-  timeDesignCustom: 0,
   galleryRefSheets: 10,
 };
 
 // [mínimo, máximo] por campo numérico de Config (mismos topes que el schema
 // anterior, pero ahora se recortan en lugar de rechazar todo el archivo).
-const CONFIG_LIMITS: Record<Exclude<keyof Config, 'calcSalaryMode' | 'promo' | 'promos'>, [number, number]> = {
+const CONFIG_LIMITS: Record<Exclude<keyof Config, 'promo' | 'promos'>, [number, number]> = {
   monthlySalary: [0, 1e9],
   weeklyHours: [0, 168],
   hourlyRate: [0, 1e7],
@@ -59,8 +57,6 @@ const CONFIG_LIMITS: Record<Exclude<keyof Config, 'calcSalaryMode' | 'promo' | '
   profitMargin: [0, 1000],
   timeCustomerService: [0, 100000],
   timeDelivery: [0, 100000],
-  timeDesignBasic: [0, 100000],
-  timeDesignCustom: [0, 100000],
   galleryRefSheets: [1, 1000],
 };
 
@@ -95,9 +91,8 @@ const optionalCode = (v: unknown): number | undefined => {
 
 function sanitizeConfig(raw: Record<string, unknown>, warnings: string[]): Config {
   const config: Config = { ...CONFIG_FALLBACK };
-  config.calcSalaryMode = bool(raw.calcSalaryMode, CONFIG_FALLBACK.calcSalaryMode);
 
-  for (const key of Object.keys(CONFIG_LIMITS) as Array<Exclude<keyof Config, 'calcSalaryMode' | 'promo' | 'promos'>>) {
+  for (const key of Object.keys(CONFIG_LIMITS) as Array<Exclude<keyof Config, 'promo' | 'promos'>>) {
     const [min, max] = CONFIG_LIMITS[key];
     const value = num(raw[key], CONFIG_FALLBACK[key], min, max);
     if (typeof raw[key] !== 'number' || !Number.isFinite(raw[key] as number) || value !== raw[key]) {
@@ -106,15 +101,21 @@ function sanitizeConfig(raw: Record<string, unknown>, warnings: string[]): Confi
     config[key] = value;
   }
 
-  // hourlyRate no puede ser Infinity (pasa si weeklyHours = 0): JSON.stringify lo
-  // convierte en `null` y antes rompía la carga entera.
-  if (!Number.isFinite(config.hourlyRate)) {
-    config.hourlyRate =
-      config.weeklyHours > 0 ? Math.round(config.monthlySalary / (config.weeklyHours * 4.33)) : 0;
-    warnings.push('config.hourlyRate no era un número válido; se recalculó.');
-  }
-  if (config.calcSalaryMode && config.weeklyHours > 0 && config.hourlyRate === 0 && config.monthlySalary > 0) {
-    config.hourlyRate = Math.round(config.monthlySalary / (config.weeklyHours * 4.33));
+  // Sueldo / horas / valor hora quedan siempre sincronizados.
+  // `calcSalaryMode` era el selector viejo: false = valor hora manual, true = sueldo.
+  const legacySalaryMode = typeof raw.calcSalaryMode === 'boolean' ? raw.calcSalaryMode : null;
+  if (legacySalaryMode === false) {
+    if (config.weeklyHours > 0) {
+      config.monthlySalary = salaryFromHourly(config.hourlyRate, config.weeklyHours);
+    }
+  } else if (legacySalaryMode === true) {
+    config.hourlyRate = hourlyFromSalary(config.monthlySalary, config.weeklyHours);
+  } else {
+    if (config.hourlyRate === 0 && config.monthlySalary > 0 && config.weeklyHours > 0) {
+      config.hourlyRate = hourlyFromSalary(config.monthlySalary, config.weeklyHours);
+    } else if (config.monthlySalary === 0 && config.hourlyRate > 0 && config.weeklyHours > 0) {
+      config.monthlySalary = salaryFromHourly(config.hourlyRate, config.weeklyHours);
+    }
   }
 
   // Spec 038 (v5): lista de promos con filtros. Se sanea aparte porque no es un
@@ -416,6 +417,21 @@ function sanitizePlantillas(raw: unknown, warnings: string[]): PlantillaCotizado
     .map((plantilla, i) => ({ ...plantilla, orden: i }));
 }
 
+/** Imagen por defecto de la galería: string opcional, trim y tope de largo. */
+function sanitizeGalleryDefaultImage(raw: unknown, warnings: string[]): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') {
+    warnings.push('galleryDefaultImage inválido; se ignora.');
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 500) {
+    warnings.push('galleryDefaultImage demasiado largo; se recortó.');
+  }
+  return trimmed.slice(0, 500);
+}
+
 /**
  * Valida y REPARA los datos de configuración. Solo falla si falta la estructura
  * mínima para poder calcular (config, materiales y al menos un tamaño).
@@ -465,6 +481,7 @@ export function validateAppData(raw: unknown): ValidationResult {
     designOptions: sanitizeDesignOptions(raw.designOptions, warnings),
     plantillas: sanitizePlantillas(raw.plantillas, warnings),
     tiraNombre: optionalStr(raw.tiraNombre)?.trim() || undefined,
+    galleryDefaultImage: sanitizeGalleryDefaultImage(raw.galleryDefaultImage, warnings),
   };
 
   const uniqueWarnings = Array.from(new Set(warnings)).slice(0, 25);
@@ -476,9 +493,10 @@ export const sanitizeAppData = validateAppData;
 
 /** Normaliza lo que no vale la pena descartar: imagen por defecto de la galería. */
 export function normalizeAppData(data: AppData): AppData {
+  const fallback = String(data.galleryDefaultImage ?? '').trim() || DEFAULT_GALLERY_IMAGE;
   const gallery = (data.gallery ?? []).map((item) => ({
     ...item,
-    image: item.image && item.image.trim() !== '' ? item.image : DEFAULT_GALLERY_IMAGE,
+    image: item.image && item.image.trim() !== '' ? item.image : fallback,
   }));
 
   // Se respeta el orden del archivo (es el orden que ve el admin), a diferencia

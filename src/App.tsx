@@ -12,6 +12,8 @@ import { ASSETS_URL, CAN_BE_ADMIN } from './core/wp';
 import { codigoFaltante, decodeAnyOrder, encodeOrderCode } from './core/orderCodec';
 import { calcA4Layout } from './core/a4Layout';
 import { calcularPrecio, autoComplexity, missingSelections, galleryPricing } from './core/priceEngine';
+import { DEFAULT_GALLERY_IMAGE } from './core/validation';
+import { syncSalaryField } from './core/salary';
 import { buildShareUrl, buildWhatsappMessage, buildConsultWhatsappMessage, buildWhatsappLink } from './core/whatsapp';
 import { useConfig } from './hooks/useConfig';
 import { CalculatorHeader } from './components/CalculatorHeader';
@@ -62,9 +64,9 @@ const App = () => {
   // Sin defaults en código: config/materials/shapesCatalog se hidratan del archivo.
   const {
     config, materials, shapesCatalog, shapesShowMoreIndex, materialsShowMoreIndex, gallery, deliveryOptions, designOptions,
-    plantillas, tiraNombre,
+    plantillas, tiraNombre, galleryDefaultImage,
     setConfig, setMaterials, setShapesCatalog, setShapesShowMoreIndex, setMaterialsShowMoreIndex, setGallery, setDeliveryOptions, setDesignOptions,
-    setPlantillas,
+    setPlantillas, setGalleryDefaultImage,
     isLoaded, loadError, isSaving, saveError, hasChanges, saveConfig,
   } = useConfig(isAdmin);
 
@@ -85,6 +87,12 @@ const App = () => {
     void ideas.listar();
     void ideas.historial();
   }, [activeTab, ideas]);
+
+  useEffect(() => {
+    if (ideas.error !== '') {
+      console.error('No pudimos leer tus ideas guardadas', ideas.error);
+    }
+  }, [ideas.error]);
 
   // El editor del admin usa el MISMO nucleo (`PMUMockup.componer`): se pide al
   // abrir la pestana Mockups (spec 037, T009).
@@ -348,13 +356,11 @@ const App = () => {
       next.wasteMargin = Math.min(100, Math.max(0, Number(next.wasteMargin) || 0));
       next.profitMargin = Math.min(1000, Math.max(0, Number(next.profitMargin) || 0));
       next.weeklyHours = Math.min(168, Math.max(0, Number(next.weeklyHours) || 0));
+      next.monthlySalary = Math.min(1e9, Math.max(0, Number(next.monthlySalary) || 0));
+      next.hourlyRate = Math.min(1e7, Math.max(0, Number(next.hourlyRate) || 0));
       next.galleryRefSheets = Math.min(1000, Math.max(1, Math.round(Number(next.galleryRefSheets) || 1)));
-      if (next.calcSalaryMode && (name === 'monthlySalary' || name === 'weeklyHours' || name === 'calcSalaryMode')) {
-        // Con weeklyHours = 0 esto daba Infinity -> JSON.stringify lo volvía null
-        // y la próxima carga fallaba. Ahora queda en 0.
-        next.hourlyRate = next.weeklyHours > 0
-          ? Math.round(next.monthlySalary / (next.weeklyHours * 4.33))
-          : 0;
+      if (name === 'monthlySalary' || name === 'weeklyHours' || name === 'hourlyRate') {
+        return syncSalaryField(next, name);
       }
       return next;
     });
@@ -596,14 +602,16 @@ const App = () => {
 
   // --- GALERÍA ---
   // Carga el pedido de una foto en la calculadora (requiere catálogo cargado).
-  const loadOrderFromCode = (code: string) => {
-    if (!applyOrderCode(code)) {
+  const loadOrderFromCode = (code: string): boolean => {
+    const limpio = String(code ?? '').trim();
+    if (!limpio || !applyOrderCode(limpio)) {
       console.warn('Código de pedido inválido en la galería:', code);
-      return;
+      return false;
     }
     setActiveTab('calculator');
     // Cambiar al paso 3 y dejar que el scroll automático del componente funcione
     setActiveStep(3);
+    return true;
   };
 
   const updateGalleryItem = (id: string, field: keyof GalleryItem, value: string | boolean) =>
@@ -663,7 +671,9 @@ const App = () => {
     : shapesCatalog?.[order.shapeType]?.[order.sizeIndex]?.size || '';
 
   const usarTira = (item: TiraItem) => {
-    if (item.order) loadOrderFromCode(item.order);
+    if (!item.order) return;
+    const cargado = loadOrderFromCode(item.order);
+    if (!cargado) return;
     // Reusar un custom restaura tambien su encuadre (FR-022).
     if (item.origen === 'custom' && item.idea) setDiseno(item.idea.diseno);
   };
@@ -695,6 +705,7 @@ const App = () => {
   }
 
   const materialName = materials?.find((m) => m.id === order.materialId)?.name ?? '';
+  const defaultImage = resolveImage(String(galleryDefaultImage ?? '').trim() || DEFAULT_GALLERY_IMAGE);
   const formatoLabel = deliveryOptions?.find((o) => o.id === order.deliveryFormat)?.label ?? '';
    // Spec 038 (B): el paso de arte se muestra solo si la opcion elegida pide arte.
   // Retrocompatible: si NINGUNA opcion lo declara, se muestra siempre (como hoy).
@@ -746,6 +757,7 @@ const App = () => {
               favoritos={ideas.favoritos}
               pedidos={ideas.pedidos}
               resolveImage={resolveImage}
+              defaultImage={defaultImage}
               getPricing={getGalleryPricing}
               onUsar={usarTira}
               onEstrella={(tipo, ref, valor) => { void ideas.favorito(tipo, ref, valor); }}
@@ -757,6 +769,7 @@ const App = () => {
             <MiniGallery
               items={gallery}
               resolveImage={resolveImage}
+              defaultImage={defaultImage}
               onUse={loadOrderFromCode}
               getPricing={getGalleryPricing}
               describe={describeOrder}
@@ -858,7 +871,9 @@ const App = () => {
                   />
                   {ideas.error !== '' && (
                     <p className="mt-2 text-xs text-amber-700" role="status">
-                      No pudimos leer tus ideas guardadas ({ideas.error}).
+                      {ideas.error === 'motor:nonce:invalido'
+                        ? 'Tu sesion vencio. Recarga la pagina para volver a intentar.'
+                        : `No pudimos leer tus ideas guardadas (${ideas.error}).`}
                     </p>
                   )}
                 </section>
@@ -919,6 +934,8 @@ const App = () => {
             {activeAdminTab === 'gallery' && (
               <AdminGalleryPanel
                 gallery={gallery}
+                config={config}
+                handleConfigChange={handleConfigChange}
                 resolveImage={resolveImage}
                 updateGalleryItem={updateGalleryItem}
                 addGalleryItem={addGalleryItem}
@@ -926,6 +943,8 @@ const App = () => {
                 captureCurrentOrder={captureCurrentOrder}
                 order={order}
                 isDeleteMode={isDeleteMode}
+                galleryDefaultImage={galleryDefaultImage}
+                onGalleryDefaultImageChange={setGalleryDefaultImage}
               />
             )}
 

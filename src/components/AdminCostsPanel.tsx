@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Clock, TrendingUp, Tag, Plus, Trash2 } from 'lucide-react';
 import type { Config, Material, Promo, ShapesCatalog } from '../types';
 import { AdminSalaryPanel } from './AdminSalaryPanel';
-import { AdminConfigPanel } from './AdminConfigPanel';
 
 interface AdminCostsPanelProps {
   config: Config;
@@ -128,11 +127,6 @@ export const AdminCostsPanel: React.FC<AdminCostsPanelProps> = ({
             <div>
               <label className="block text-sm font-semibold text-slate-600 mb-1.5">Costo Packaging Fijo x Pedido ($)</label>
               <input type="number" name="packagingCost" value={config.packagingCost} onChange={handleConfigChange} className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-slate-50 transition-all" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-600 mb-1.5">Planchas de Referencia (Galería)</label>
-              <p className="text-xs text-slate-500 mb-2">Cantidad por defecto para mostrar precio de mayorista en la mini-galería (10 recomendado).</p>
-              <input type="number" name="galleryRefSheets" value={config.galleryRefSheets} onChange={handleConfigChange} className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-slate-50 transition-all" min="1" />
             </div>
           </div>
         </div>

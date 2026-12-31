@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { PMU_AJAX, PMU_NONCE, PMU_POST } from '../core/wp';
+import { PMU_AJAX, PMU_POST, pedirPmuConNonce } from '../core/wp';
 import { gidPara, sizeToPx } from '../core/mockups';
 import type { Diseno } from '../types';
 import type { PmuAssetsApi } from '../hooks/usePmuAssets';
@@ -103,18 +103,20 @@ export const DesignFields: React.FC<DesignFieldsProps> = ({
     params?: Record<string, unknown>,
   ): Promise<FilaSubida> => {
     const clave = claveRef.current || '';
-    const cuerpo = new FormData();
-    cuerpo.append('action', 'personalizador_pdf_subida');
-    cuerpo.append('_wpnonce', PMU_NONCE);
-    cuerpo.append('contexto', 'cotizador');
-    // Enmienda v2: la plantilla importada de esta categoria+tamano (si hay).
-    if (pdf) { cuerpo.append('pdf', pdf); }
-    if (grupo) { cuerpo.append('grupo', grupo); }
-    if (clave) cuerpo.append('item_key', clave);
-    cuerpo.append('imagen', blob, 'arte.png');
-    cuerpo.append('params', JSON.stringify(params ?? {}));
-    const res = await fetch(PMU_AJAX, { method: 'POST', credentials: 'same-origin', body: cuerpo });
-    const json = (await res.json()) as { success?: boolean; data?: FilaSubida | string };
+    const resultado = await pedirPmuConNonce(PMU_AJAX, (nonce) => {
+      const cuerpo = new FormData();
+      cuerpo.append('action', 'personalizador_pdf_subida');
+      cuerpo.append('_wpnonce', nonce);
+      cuerpo.append('contexto', 'cotizador');
+      // Enmienda v2: la plantilla importada de esta categoria+tamano (si hay).
+      if (pdf) { cuerpo.append('pdf', pdf); }
+      if (grupo) { cuerpo.append('grupo', grupo); }
+      if (clave) cuerpo.append('item_key', clave);
+      cuerpo.append('imagen', blob, 'arte.png');
+      cuerpo.append('params', JSON.stringify(params ?? {}));
+      return cuerpo;
+    });
+    const json = resultado.json as { success?: boolean; data?: FilaSubida | string };
     if (!json.success || !json.data || typeof json.data === 'string') {
       throw new Error(typeof json.data === 'string' ? json.data : 'cotizador:subida:falla');
     }
@@ -136,17 +138,19 @@ export const DesignFields: React.FC<DesignFieldsProps> = ({
     if (!canvas || !itemKey) return;
     const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/webp', 0.82));
     if (!blob) return;
-    const fd = new FormData();
     const filaMock = filasRef.current[itemKey] || {};
-    fd.append('action', 'pmu_cotizador');
-    fd.append('op', 'mockup_guardar');
-    fd.append('_wpnonce', PMU_NONCE);
-    fd.append('sid', String(filaMock.sid || sidRef.current || ''));
-    fd.append('item_key', itemKey);
-    fd.append('mockup', blob, 'mockup.webp');
     try {
-      const res = await fetch(PMU_POST, { method: 'POST', credentials: 'same-origin', body: fd });
-      const j = (await res.json()) as { success?: boolean; data?: { url?: string; nombre?: string } };
+      const resultado = await pedirPmuConNonce(PMU_POST, (nonce) => {
+        const fd = new FormData();
+        fd.append('action', 'pmu_cotizador');
+        fd.append('op', 'mockup_guardar');
+        fd.append('_wpnonce', nonce);
+        fd.append('sid', String(filaMock.sid || sidRef.current || ''));
+        fd.append('item_key', itemKey);
+        fd.append('mockup', blob, 'mockup.webp');
+        return fd;
+      });
+      const j = resultado.json as { success?: boolean; data?: { url?: string; nombre?: string } };
       if (j && j.success && j.data && j.data.url) { previaRef.current = String(j.data.url); }
       const nom = (j && j.data && j.data.nombre) ? String(j.data.nombre) : '';
       if (nom) { mockupNombreRef.current = nom; }
@@ -238,6 +242,9 @@ export const DesignFields: React.FC<DesignFieldsProps> = ({
         try {
           const fila = await subirAlPlugin(blob, meta?.params);
           return { id: String(fila.id ?? '') };
+        } catch (e) {
+          console.error('No pudimos subir tu diseno', e);
+          throw e;
         } finally {
           marcarSubiendo(false);
         }
@@ -333,7 +340,10 @@ export const DesignFields: React.FC<DesignFieldsProps> = ({
             .then((fila) => {
               if (fila.id) publicarDiseno(String(fila.id));
             })
-            .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+            .catch((err) => {
+              console.error('No pudimos subir tu diseno', err);
+              setError(err instanceof Error ? err.message : String(err));
+            })
             .finally(() => marcarSubiendo(false));
         }}
       />
@@ -342,7 +352,9 @@ export const DesignFields: React.FC<DesignFieldsProps> = ({
       )}
       {(error !== '' || assets.error !== '') && (
         <p className="text-xs text-red-600" role="alert">
-          No pudimos cargar tu diseno ({error || assets.error}). Reintenta o segui sin diseno.
+          {(error || assets.error) === 'motor:nonce:invalido'
+            ? 'Tu sesion vencio. Recarga la pagina para volver a intentar.'
+            : `No pudimos cargar tu diseno (${error || assets.error}). Reintenta o segui sin diseno.`}
         </p>
       )}
     </div>

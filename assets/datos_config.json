@@ -1,7 +1,6 @@
 {
     "config": {
-        "calcSalaryMode": false,
-        "monthlySalary": 1500000,
+        "monthlySalary": 1480860,
         "weeklyHours": 38,
         "hourlyRate": 9000,
         "packagingCost": 20,
@@ -9,8 +8,6 @@
         "profitMargin": 40,
         "timeCustomerService": 5,
         "timeDelivery": 5,
-        "timeDesignBasic": 10,
-        "timeDesignCustom": 30,
         "galleryRefSheets": 11
     },
     "materials": [
